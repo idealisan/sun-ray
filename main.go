@@ -766,7 +766,7 @@ func (a *app) globalTab(c *ui.Context) {
 					// off puts the system proxy back the way it was.
 					ui.Text(c, "系统代理").Bold()
 					ui.Text(c, "TUN 模式接管全部流量，系统代理暂停；关闭 TUN 后恢复为「"+proxyModeLabel(g.ProxyMode)+"」").TextColor(t.TextMuted)
-					ui.Field(c, "代理模式", func() {
+					ui.Field(c, "代理模式（停止时清空系统代理，下次启动自动恢复）", func() {
 						ui.RadioGroup(c, func() {
 							ui.Row(c).Gap(14).Disabled(true).Children(func() {
 								for _, mode := range proxyModeOptions {
@@ -777,7 +777,7 @@ func (a *app) globalTab(c *ui.Context) {
 					})
 				} else {
 					ui.Text(c, "系统代理").Bold()
-					ui.Field(c, "代理模式", func() {
+					ui.Field(c, "代理模式（停止时清空系统代理，下次启动自动恢复）", func() {
 						ui.RadioGroup(c, func() {
 							ui.Row(c).Gap(14).Children(func() {
 								for _, mode := range proxyModeOptions {
