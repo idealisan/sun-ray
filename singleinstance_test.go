@@ -30,6 +30,12 @@ func TestInstanceLockExcludesSecondProcess(t *testing.T) {
 	if !acquireInstanceLock() {
 		t.Fatal("first process failed to take the lock")
 	}
+	defer func() {
+		if instanceLockFile != nil {
+			_ = instanceLockFile.Close()
+			instanceLockFile = nil
+		}
+	}()
 	cmd := execCommand()
 	cmd.Env = append(os.Environ(), "SUNRAY_TEST_LOCK_CHILD=1",
 		"SUNRAY_INSTANCE_LOCK="+filepath.Join(dir, "lock"))
