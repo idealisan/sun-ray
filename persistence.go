@@ -33,9 +33,9 @@ func configPath() string {
 }
 
 // runningTests reports whether this process is a test binary: go test names
-// the executable it builds *.test.
+// the executable it builds *.test, or *.test.exe on Windows.
 func runningTests() bool {
-	return strings.HasSuffix(os.Args[0], ".test")
+	return strings.HasSuffix(os.Args[0], ".test") || strings.HasSuffix(os.Args[0], ".test.exe")
 }
 
 // mustNotWriteUserConfig panics when a test would write the config path the
