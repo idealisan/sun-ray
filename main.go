@@ -97,6 +97,12 @@ type app struct {
 	tunMu          sync.Mutex            // protects tunHelper
 	tunHelper      *tunHelper            // the privileged TUN helper, when running
 
+	// System proxy changes are queued so a stop's clear cannot land after
+	// the next start's apply. applyProxy is a test hook; nil uses the OS.
+	proxyApplyMu sync.Mutex
+	proxySeq     atomic.Uint64
+	applyProxy   func(action, addr, pacURL string) error
+
 	logs     []string // xray log lines, newest last
 	logChars int      // total rune count of logs when joined with newlines
 
@@ -391,8 +397,9 @@ func (a *app) startLocked() {
 		return
 	}
 	// A stop takes the system proxy back out; put it back now that the
-	// local port is listening again.
-	a.syncSystemProxy(&g)
+	// local port is listening again. The cache is reset first: while the
+	// core was stopped the UI may have changed it without applying it.
+	a.applyProxyOnStart(&g)
 	a.addLog("[sun-ray] 内核已在本进程内启动")
 	a.updateTrayIcon()
 }

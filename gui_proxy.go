@@ -8,17 +8,25 @@ import (
 )
 
 // syncSystemProxy applies the system proxy when the mode or the local
-// port changed. It runs from the UI, so it only acts on a change.
+// port changed. It runs from the UI, so it only acts on a change. A stopped
+// core has no proxy to point at, so the configured mode is left for the next
+// start instead of being applied to the system.
 func (a *app) syncSystemProxy(g *globalConfig) {
 	addr := "127.0.0.1:" + g.ListenPort
-	if g.ProxyMode == a.lastProxyMode && addr == a.lastProxyAddr {
-		return
-	}
 	mode := g.ProxyMode
 	if mode == proxyModeOff {
 		// 不修改：不碰系统设置，但停掉我们自己的 PAC 服务
+		if mode == a.lastProxyMode && addr == a.lastProxyAddr {
+			return
+		}
 		a.lastProxyMode, a.lastProxyAddr = mode, addr
 		a.stopPACServer()
+		return
+	}
+	if !a.core.Running() {
+		return
+	}
+	if mode == a.lastProxyMode && addr == a.lastProxyAddr {
 		return
 	}
 	pacURL := ""
@@ -39,13 +47,52 @@ func (a *app) syncSystemProxy(g *globalConfig) {
 		a.stopPACServer()
 	}
 	a.lastProxyMode, a.lastProxyAddr = mode, addr
+	a.queueSystemProxy(mode, addr, pacURL,
+		"[sun-ray] 已启用"+proxyModeLabel(mode)+"："+addr,
+		"[sun-ray] 设置系统代理失败: ")
+}
+
+// applyProxyOnStart puts the configured proxy back after the core has
+// started. The cache is cleared first because a stop may have left it
+// describing a request that was never applied.
+func (a *app) applyProxyOnStart(g *globalConfig) {
+	if g.ProxyMode == "" {
+		return
+	}
+	a.lastProxyMode, a.lastProxyAddr = "", ""
+	a.syncSystemProxy(g)
+}
+
+// queueSystemProxy applies one system proxy change in request order. Only
+// the newest request matters: a clear left over from a stop must not run
+// after the apply that follows it on the next start.
+func (a *app) queueSystemProxy(action, addr, pacURL, okLog, errLog string) {
+	seq := a.proxySeq.Add(1)
 	go func() {
-		if err := applySystemProxy(mode, addr, pacURL); err != nil {
-			a.addLog("[sun-ray] 设置系统代理失败: " + err.Error())
+		a.proxyApplyMu.Lock()
+		defer a.proxyApplyMu.Unlock()
+		if a.proxySeq.Load() != seq {
 			return
 		}
-		a.addLog("[sun-ray] 已启用" + proxyModeLabel(mode) + "：" + addr)
+		if err := a.applyProxyNow(action, addr, pacURL); err != nil {
+			if a.win != nil && errLog != "" {
+				a.addLog(errLog + err.Error())
+			}
+			return
+		}
+		if a.win != nil && okLog != "" {
+			a.addLog(okLog)
+		}
 	}()
+}
+
+// applyProxyNow runs one system proxy change. The function is a field so
+// tests can keep the OS settings out of the test run.
+func (a *app) applyProxyNow(action, addr, pacURL string) error {
+	if a.applyProxy != nil {
+		return a.applyProxy(action, addr, pacURL)
+	}
+	return applySystemProxy(action, addr, pacURL)
 }
 
 // pacServerFailed restarts the PAC server when it stops on its own, and
@@ -68,7 +115,7 @@ func (a *app) pacServerFailed(err error) {
 // a return to the app — never by a timer.
 func (a *app) ensureSystemProxy(reason string) {
 	g := &a.cfg.Global
-	if a.tunActive() || g.ProxyMode == proxyModeOff {
+	if !a.core.Running() || a.tunActive() || g.ProxyMode == proxyModeOff {
 		return
 	}
 	if a.systemProxyIsCurrent(g) {
@@ -81,7 +128,7 @@ func (a *app) ensureSystemProxy(reason string) {
 // already did, for an event that says the system lost it.
 func (a *app) reapplySystemProxy(reason string) {
 	g := &a.cfg.Global
-	if a.tunActive() || g.ProxyMode == proxyModeOff {
+	if !a.core.Running() || a.tunActive() || g.ProxyMode == proxyModeOff {
 		return
 	}
 	a.lastProxyMode, a.lastProxyAddr = "", ""
@@ -134,21 +181,22 @@ func (a *app) syncProxyForTun(g *globalConfig) {
 func (a *app) clearSystemProxySetting() {
 	a.lastProxyMode, a.lastProxyAddr = proxyModeOff, ""
 	a.stopPACServer()
-	go func() {
-		if err := applySystemProxy(proxyActionClear, "", ""); err != nil {
-			a.addLog("[sun-ray] 清空系统代理失败: " + err.Error())
-			return
-		}
-		a.addLog("[sun-ray] 已清空系统代理")
-	}()
+	a.queueSystemProxy(proxyActionClear, "", "",
+		"[sun-ray] 已清空系统代理",
+		"[sun-ray] 清空系统代理失败: ")
 }
 
 // restoreSystemProxy removes the proxy the app set, so the system is
 // left as it was when the app quits.
 func (a *app) restoreSystemProxy() {
 	a.stopPACServer()
+	// Cancel a queued apply before the final clear, then wait for a change
+	// already in flight so it cannot run after this one.
+	a.proxySeq.Add(1)
 	if a.tunProxyOff || a.cfg.Global.ProxyMode == proxyModeOff {
 		return
 	}
-	_ = applySystemProxy(proxyActionClear, "", "")
+	a.proxyApplyMu.Lock()
+	defer a.proxyApplyMu.Unlock()
+	_ = a.applyProxyNow(proxyActionClear, "", "")
 }
