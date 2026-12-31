@@ -1,7 +1,9 @@
 package main
 
 // The macOS implementation drives networksetup, which writes the
-// network service preferences.
+// network service preferences. PAC and the manual proxies are stored
+// separately, and PAC wins while it is enabled, so a mode change has to
+// turn the other settings off.
 
 import (
 	"net"
@@ -9,7 +11,7 @@ import (
 	"strings"
 )
 
-// applyDarwinProxy configures every enabled network service.
+// applySystemProxyPlatform configures every enabled network service.
 func applySystemProxyPlatform(action, addr, pacURL string) error {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -20,15 +22,31 @@ func applySystemProxyPlatform(action, addr, pacURL string) error {
 		return nil
 	}
 	for _, service := range services {
-		switch action {
-		case proxyModeManual:
-			runQuiet("networksetup", "-setwebproxy", service, host, port)
-			runQuiet("networksetup", "-setsecureproxy", service, host, port)
-			bypass := append([]string{"-setproxybypassdomains", service}, macProxyBypass()...)
-			runQuiet("networksetup", bypass...)
-		case proxyModePAC:
-			runQuiet("networksetup", "-setautoproxyurl", service, pacURL)
-			runQuiet("networksetup", "-setautoproxystate", service, "on")
+		for _, cmd := range darwinProxySetup(action, service, host, port, pacURL) {
+			runQuiet("networksetup", cmd...)
+		}
+	}
+	return nil
+}
+
+// darwinProxySetup is the networksetup sequence that puts one service
+// into the requested mode and turns the other mode off.
+func darwinProxySetup(action, service, host, port, pacURL string) [][]string {
+	switch action {
+	case proxyModeManual:
+		bypass := append([]string{"-setproxybypassdomains", service}, macProxyBypass()...)
+		return [][]string{
+			{"-setautoproxystate", service, "off"},
+			{"-setwebproxy", service, host, port},
+			{"-setsecurewebproxy", service, host, port},
+			bypass,
+		}
+	case proxyModePAC:
+		return [][]string{
+			{"-setwebproxystate", service, "off"},
+			{"-setsecurewebproxystate", service, "off"},
+			{"-setautoproxyurl", service, pacURL},
+			{"-setautoproxystate", service, "on"},
 		}
 	}
 	return nil
@@ -37,11 +55,21 @@ func applySystemProxyPlatform(action, addr, pacURL string) error {
 // clearSystemProxy turns the proxy off on every network service.
 func clearSystemProxy() error {
 	for _, service := range darwinNetworkServices() {
-		runQuiet("networksetup", "-setwebproxystate", service, "off")
-		runQuiet("networksetup", "-setsecureproxystate", service, "off")
-		runQuiet("networksetup", "-setautoproxystate", service, "off")
+		for _, cmd := range darwinProxyClear(service) {
+			runQuiet("networksetup", cmd...)
+		}
 	}
 	return nil
+}
+
+// darwinProxyClear is the networksetup sequence that removes both modes
+// from one service.
+func darwinProxyClear(service string) [][]string {
+	return [][]string{
+		{"-setwebproxystate", service, "off"},
+		{"-setsecurewebproxystate", service, "off"},
+		{"-setautoproxystate", service, "off"},
+	}
 }
 
 // darwinNetworkServices lists the enabled network services.
@@ -62,9 +90,18 @@ func darwinNetworkServices() []string {
 }
 
 // systemProxyIsManual reports whether the system applies the local proxy
-// the settings ask for.
+// the settings ask for. PAC takes precedence on macOS, so a leftover
+// PAC setting means the manual proxy is not what the traffic uses.
 func systemProxyIsManual(host, port string) bool {
-	values := scutilProxy()
+	return manualProxyMatches(scutilProxy(), host, port)
+}
+
+// manualProxyMatches reports whether scutil's proxy dictionary is the
+// manual proxy the settings ask for, with PAC turned off.
+func manualProxyMatches(values map[string]string, host, port string) bool {
+	if values["ProxyAutoConfigEnable"] == "1" {
+		return false
+	}
 	return values["HTTPEnable"] == "1" && values["HTTPProxy"] == host && values["HTTPPort"] == port &&
 		values["HTTPSEnable"] == "1" && values["HTTPSProxy"] == host && values["HTTPSPort"] == port
 }
@@ -72,8 +109,16 @@ func systemProxyIsManual(host, port string) bool {
 // systemProxyIsPAC reports whether the system applies the PAC URL the app
 // serves.
 func systemProxyIsPAC(url string) bool {
-	values := scutilProxy()
+	return pacProxyMatches(scutilProxy(), url)
+}
+
+// pacProxyMatches reports whether scutil's proxy dictionary is the PAC
+// URL the app serves, with the manual proxies turned off.
+func pacProxyMatches(values map[string]string, url string) bool {
 	if values["ProxyAutoConfigEnable"] != "1" {
+		return false
+	}
+	if values["HTTPEnable"] == "1" || values["HTTPSEnable"] == "1" {
 		return false
 	}
 	return samePACURL(values["ProxyAutoConfigURLString"], url)
