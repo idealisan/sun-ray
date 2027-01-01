@@ -10,10 +10,14 @@ package main
 // view or mygo. The GUI remains authoritative for layout and behavior.
 
 import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -39,6 +43,7 @@ type webController struct {
 	logChars     int
 	configBroken string
 	lastCoreJSON []byte
+	apiToken     string
 
 	// meta is built once: the field metadata and option lists the page uses
 	// to render forms, derived from the same registries the GUI uses.
@@ -46,7 +51,7 @@ type webController struct {
 }
 
 func newWebController() *webController {
-	c := &webController{meta: buildWebMeta()}
+	c := &webController{meta: buildWebMeta(), apiToken: newWebAPIToken()}
 	c.saver.onError = func(err error) { c.addLog("[sun-ray] 保存配置失败: " + err.Error()) }
 
 	cfg, err := loadConfig()
@@ -141,6 +146,7 @@ func (c *webController) restartCoreLocked() error {
 
 // routes registers every endpoint on the mux.
 func (c *webController) routes(mux *http.ServeMux, page []byte) {
+	page = bytes.Replace(page, []byte("__SUNRAY_TOKEN__"), []byte(c.apiToken), 1)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -181,9 +187,47 @@ func writeOK(w http.ResponseWriter, err error, extra map[string]any) {
 	writeJSON(w, out)
 }
 
-func requirePost(w http.ResponseWriter, r *http.Request) bool {
+func newWebAPIToken() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return hex.EncodeToString([]byte(fmt.Sprintf("%d", time.Now().UnixNano())))
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// requireAPI rejects a request that did not come from the served page.
+// The token stops a local process from reading /api/state with a bare
+// GET; the Origin check stops another site from driving the API.
+func (c *webController) requireAPI(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("X-SunRay-Token") != c.apiToken || c.apiToken == "" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && !webOriginAllowed(origin, r.Host) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func webOriginAllowed(origin, host string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, host)
+}
+
+func (c *webController) requirePost(w http.ResponseWriter, r *http.Request) bool {
+	if !c.requireAPI(w, r) {
+		return false
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return false
+	}
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
 		return false
 	}
 	return true
@@ -203,6 +247,9 @@ type webState struct {
 }
 
 func (c *webController) handleState(w http.ResponseWriter, r *http.Request) {
+	if !c.requireAPI(w, r) {
+		return
+	}
 	c.mu.Lock()
 	cfg := c.cfg
 	logs := append([]string(nil), c.logs...)
@@ -222,18 +269,21 @@ func (c *webController) handleState(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *webController) handleMeta(w http.ResponseWriter, r *http.Request) {
+	if !c.requireAPI(w, r) {
+		return
+	}
 	writeJSON(w, c.meta)
 }
 
 func (c *webController) handleStart(w http.ResponseWriter, r *http.Request) {
-	if !requirePost(w, r) {
+	if !c.requirePost(w, r) {
 		return
 	}
 	writeOK(w, c.startCore(), nil)
 }
 
 func (c *webController) handleStop(w http.ResponseWriter, r *http.Request) {
-	if !requirePost(w, r) {
+	if !c.requirePost(w, r) {
 		return
 	}
 	c.opMu.Lock()
@@ -245,7 +295,7 @@ func (c *webController) handleStop(w http.ResponseWriter, r *http.Request) {
 // handleConfig replaces the whole config (the page sends the appConfig it
 // built), validates it, persists it and restarts a running core.
 func (c *webController) handleConfig(w http.ResponseWriter, r *http.Request) {
-	if !requirePost(w, r) {
+	if !c.requirePost(w, r) {
 		return
 	}
 	var cfg appConfig
@@ -306,7 +356,7 @@ func (c *webController) restartCoreIfRunningLocked() error {
 }
 
 func (c *webController) handleConfigReset(w http.ResponseWriter, r *http.Request) {
-	if !requirePost(w, r) {
+	if !c.requirePost(w, r) {
 		return
 	}
 	cfg := defaultAppConfig()
@@ -324,7 +374,7 @@ func (c *webController) handleConfigReset(w http.ResponseWriter, r *http.Request
 }
 
 func (c *webController) handleLogsClear(w http.ResponseWriter, r *http.Request) {
-	if !requirePost(w, r) {
+	if !c.requirePost(w, r) {
 		return
 	}
 	c.mu.Lock()
@@ -335,7 +385,7 @@ func (c *webController) handleLogsClear(w http.ResponseWriter, r *http.Request) 
 }
 
 func (c *webController) handleServersImport(w http.ResponseWriter, r *http.Request) {
-	if !requirePost(w, r) {
+	if !c.requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -384,6 +434,9 @@ func (c *webController) handleServersImport(w http.ResponseWriter, r *http.Reque
 }
 
 func (c *webController) handleServersExport(w http.ResponseWriter, r *http.Request) {
+	if !c.requireAPI(w, r) {
+		return
+	}
 	c.mu.Lock()
 	servers := append([]serverConfig(nil), c.cfg.Servers...)
 	c.mu.Unlock()
@@ -392,7 +445,7 @@ func (c *webController) handleServersExport(w http.ResponseWriter, r *http.Reque
 }
 
 func (c *webController) handleSubscriptionsUpdate(w http.ResponseWriter, r *http.Request) {
-	if !requirePost(w, r) {
+	if !c.requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -440,7 +493,7 @@ func (c *webController) handleSubscriptionsUpdate(w http.ResponseWriter, r *http
 }
 
 func (c *webController) handlePolicyTest(w http.ResponseWriter, r *http.Request) {
-	if !requirePost(w, r) {
+	if !c.requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -457,7 +510,7 @@ func (c *webController) handlePolicyTest(w http.ResponseWriter, r *http.Request)
 // handleTest measures one server through a temporary core, the way the GUI's
 // measureServer does, using only ungated helpers.
 func (c *webController) handleTest(w http.ResponseWriter, r *http.Request) {
-	if !requirePost(w, r) {
+	if !c.requirePost(w, r) {
 		return
 	}
 	var body struct {

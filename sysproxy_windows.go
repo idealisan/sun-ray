@@ -11,12 +11,6 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// systemProxyIsManual and systemProxyIsPAC are only checked on macOS for
-// now; elsewhere the settings the app applied are trusted until the next
-// change.
-func systemProxyIsManual(host, port string) bool { return true }
-func systemProxyIsPAC(url string) bool           { return true }
-
 const internetSettingsKey = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 
 // windowsProxyBypass expands the private ranges into the wildcard patterns
@@ -52,14 +46,32 @@ func applySystemProxyPlatform(action, addr, pacURL string) error {
 	defer k.Close()
 	switch action {
 	case proxyModeManual:
-		k.SetStringValue("ProxyServer", addr)
-		k.SetStringValue("ProxyOverride", windowsProxyBypass())
-		k.SetDWordValue("ProxyEnable", 1)
-		// A PAC file would win over the manual settings.
-		k.DeleteValue("AutoConfigURL")
+		if err := k.SetStringValue("ProxyServer", addr); err != nil {
+			return err
+		}
+		if err := k.SetStringValue("ProxyOverride", windowsProxyBypass()); err != nil {
+			return err
+		}
+		if err := k.SetDWordValue("ProxyEnable", 1); err != nil {
+			return err
+		}
+		// A PAC file or WPAD would win over the manual settings.
+		if err := deleteRegValue(k, "AutoConfigURL"); err != nil {
+			return err
+		}
+		if err := k.SetDWordValue("AutoDetect", 0); err != nil {
+			return err
+		}
 	case proxyModePAC:
-		k.SetStringValue("AutoConfigURL", pacURL)
-		k.SetDWordValue("ProxyEnable", 0)
+		if err := k.SetStringValue("AutoConfigURL", pacURL); err != nil {
+			return err
+		}
+		if err := k.SetDWordValue("ProxyEnable", 0); err != nil {
+			return err
+		}
+		if err := k.SetDWordValue("AutoDetect", 0); err != nil {
+			return err
+		}
 	default:
 		return nil
 	}
@@ -74,13 +86,81 @@ func clearSystemProxy() error {
 		return err
 	}
 	defer k.Close()
-	k.SetDWordValue("ProxyEnable", 0)
-	k.DeleteValue("ProxyServer")
-	k.DeleteValue("ProxyOverride")
-	k.DeleteValue("AutoConfigURL")
-	k.DeleteValue("AutoDetect")
+	if err := k.SetDWordValue("ProxyEnable", 0); err != nil {
+		return err
+	}
+	if err := deleteRegValue(k, "ProxyServer"); err != nil {
+		return err
+	}
+	if err := deleteRegValue(k, "ProxyOverride"); err != nil {
+		return err
+	}
+	if err := deleteRegValue(k, "AutoConfigURL"); err != nil {
+		return err
+	}
+	if err := deleteRegValue(k, "AutoDetect"); err != nil {
+		return err
+	}
 	notifyWinINET()
 	return nil
+}
+
+func deleteRegValue(k registry.Key, name string) error {
+	err := k.DeleteValue(name)
+	if err == registry.ErrNotExist {
+		return nil
+	}
+	return err
+}
+
+func systemProxyIsManual(host, port string) bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsKey, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	enable, _, err := k.GetIntegerValue("ProxyEnable")
+	if err != nil || enable == 0 {
+		return false
+	}
+	if detect, _, err := k.GetIntegerValue("AutoDetect"); err == nil && detect != 0 {
+		return false
+	}
+	if pac, _, err := k.GetStringValue("AutoConfigURL"); err == nil && strings.TrimSpace(pac) != "" {
+		return false
+	}
+	server, _, err := k.GetStringValue("ProxyServer")
+	if err != nil {
+		return false
+	}
+	want := host + ":" + port
+	return server == want || strings.Contains(server, "http="+want) || strings.Contains(server, "https="+want)
+}
+
+func systemProxyIsPAC(url string) bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsKey, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	if enable, _, err := k.GetIntegerValue("ProxyEnable"); err == nil && enable != 0 {
+		return false
+	}
+	pac, _, err := k.GetStringValue("AutoConfigURL")
+	if err != nil {
+		return false
+	}
+	return samePACURLWin(pac, url)
+}
+
+func samePACURLWin(a, b string) bool {
+	if i := strings.IndexByte(a, '?'); i >= 0 {
+		a = a[:i]
+	}
+	if i := strings.IndexByte(b, '?'); i >= 0 {
+		b = b[:i]
+	}
+	return a != "" && a == b
 }
 
 // notifyWinINET tells WinINET that the settings changed, so they take

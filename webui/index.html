@@ -244,9 +244,10 @@ const $$ = (s, r=document) => Array.from(r.querySelectorAll(s));
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, c => ({
   "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
 
+const SUNRAY_TOKEN = "__SUNRAY_TOKEN__";
 async function api(path, method="GET", body){
-  const opt = {method};
-  if (body !== undefined){ opt.headers={"Content-Type":"application/json"}; opt.body=JSON.stringify(body); }
+  const opt = {method, headers:{"X-SunRay-Token": SUNRAY_TOKEN}};
+  if (body !== undefined){ opt.headers["Content-Type"]="application/json"; opt.body=JSON.stringify(body); }
   const r = await fetch(path, opt);
   if (!r.ok){ throw new Error("HTTP "+r.status); }
   return r.json();

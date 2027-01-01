@@ -46,7 +46,8 @@ func (a *app) syncSystemProxy(g *globalConfig) {
 	} else {
 		a.stopPACServer()
 	}
-	a.lastProxyMode, a.lastProxyAddr = mode, addr
+	// Cache the mode only after the OS apply succeeds, so a failed or
+	// still-running change is retried by the next sync or ensure.
 	a.queueSystemProxy(mode, addr, pacURL,
 		"[sun-ray] 已启用"+proxyModeLabel(mode)+"："+addr,
 		"[sun-ray] 设置系统代理失败: ")
@@ -75,10 +76,21 @@ func (a *app) queueSystemProxy(action, addr, pacURL, okLog, errLog string) {
 			return
 		}
 		if err := a.applyProxyNow(action, addr, pacURL); err != nil {
+			// Leave the cache empty so the next sync or ensure retries.
+			if a.proxySeq.Load() == seq {
+				a.lastProxyMode, a.lastProxyAddr = "", ""
+			}
 			if a.win != nil && errLog != "" {
 				a.addLog(errLog + err.Error())
 			}
 			return
+		}
+		if a.proxySeq.Load() == seq {
+			if action == proxyActionClear {
+				a.lastProxyMode, a.lastProxyAddr = proxyModeOff, ""
+			} else {
+				a.lastProxyMode, a.lastProxyAddr = action, addr
+			}
 		}
 		if a.win != nil && okLog != "" {
 			a.addLog(okLog)
@@ -179,7 +191,6 @@ func (a *app) syncProxyForTun(g *globalConfig) {
 
 // clearSystemProxySetting removes the proxy settings from the system.
 func (a *app) clearSystemProxySetting() {
-	a.lastProxyMode, a.lastProxyAddr = proxyModeOff, ""
 	a.stopPACServer()
 	a.queueSystemProxy(proxyActionClear, "", "",
 		"[sun-ray] 已清空系统代理",

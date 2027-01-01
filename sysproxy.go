@@ -1,7 +1,5 @@
 package main
 
-import ()
-
 // Proxy modes, also the values stored in the config.
 const (
 	proxyModeOff    = "off"    // leave the system proxy alone

@@ -352,19 +352,18 @@ func (c *serverConfig) buildJSON(g *globalConfig) ([]byte, error) {
 	// Sniffing is always on: without it the domain routing rules
 	// (geosite) have nothing to match on.
 	//
-	// Behind the TUN the destination is only an IP. The system resolver
-	// answered before the traffic got here, and the resolver the ISP
-	// hands out can be poisoned, so the name has to come from the payload
-	// (the ClientHello) and then replace the address: metadataOnly would
-	// never look at it, and routeOnly would keep the poisoned IP. A
-	// client that asks for a domain itself, as a browser using the system
-	// proxy does, already names the destination, so there sniffing only
-	// reads the metadata for routing and the original address stays.
+	// A SOCKS client that resolved the name locally, or a TUN flow, may
+	// arrive with only an IP. The system resolver can be poisoned, so the
+	// name has to come from the payload and replace that address:
+	// metadataOnly would never look at the payload, and routeOnly would
+	// keep the poisoned IP. HTTP CONNECT already names the destination;
+	// replacing it with the sniffed name is the same name, or a better
+	// one when the client sent a literal.
 	sniffing := map[string]any{
 		"enabled":      true,
 		"destOverride": []string{"http", "tls", "quic"},
-		"metadataOnly": !helper,
-		"routeOnly":    !helper,
+		"metadataOnly": false,
+		"routeOnly":    false,
 	}
 
 	inbounds := []any{

@@ -105,3 +105,27 @@ func TestSystemProxyRequestsApplyInOrder(t *testing.T) {
 		t.Fatalf("applied actions = %v, want [%s %s]", actions, proxyActionClear, proxyModeManual)
 	}
 }
+
+// A failed apply must not leave the cache saying the proxy is current, or
+// the next UI event would skip the retry.
+func TestFailedProxyApplyClearsCache(t *testing.T) {
+	a := proxyTestApp(func(action, addr, pacURL string) error {
+		return errString("apply failed")
+	})
+	a.core.instance = &core.Instance{}
+
+	a.syncSystemProxy(&a.cfg.Global)
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if a.lastProxyMode == "" && a.lastProxyAddr == "" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("cache after failed apply = %q %q, want empty", a.lastProxyMode, a.lastProxyAddr)
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }

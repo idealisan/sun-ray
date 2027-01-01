@@ -31,11 +31,17 @@ func TestDarwinProxySetupManualTurnsPACOff(t *testing.T) {
 	if !reflect.DeepEqual(got[0], []string{"-setautoproxystate", "Wi-Fi", "off"}) {
 		t.Errorf("first command = %v, want PAC turned off", got[0])
 	}
-	if !reflect.DeepEqual(got[1], []string{"-setwebproxy", "Wi-Fi", "127.0.0.1", "10808"}) {
-		t.Errorf("HTTP proxy command = %v", got[1])
+	if !reflect.DeepEqual(got[1], []string{"-setproxyautodiscovery", "Wi-Fi", "off"}) {
+		t.Errorf("WPAD command = %v, want autodiscovery off", got[1])
 	}
-	if !reflect.DeepEqual(got[2], []string{"-setsecurewebproxy", "Wi-Fi", "127.0.0.1", "10808"}) {
-		t.Errorf("HTTPS proxy command = %v", got[2])
+	if !reflect.DeepEqual(got[2], []string{"-setwebproxy", "Wi-Fi", "127.0.0.1", "10808"}) {
+		t.Errorf("HTTP proxy command = %v", got[2])
+	}
+	if !reflect.DeepEqual(got[3], []string{"-setsecurewebproxy", "Wi-Fi", "127.0.0.1", "10808"}) {
+		t.Errorf("HTTPS proxy command = %v", got[3])
+	}
+	if !reflect.DeepEqual(got[4], []string{"-setsocksfirewallproxy", "Wi-Fi", "127.0.0.1", "10808"}) {
+		t.Errorf("SOCKS proxy command = %v", got[4])
 	}
 	for _, cmd := range got {
 		if cmd[0] == "-setsecureproxy" || cmd[0] == "-setsecureproxystate" {
@@ -55,6 +61,8 @@ func TestDarwinProxySetupPACTurnsManualOff(t *testing.T) {
 	wantHead := [][]string{
 		{"-setwebproxystate", "Wi-Fi", "off"},
 		{"-setsecurewebproxystate", "Wi-Fi", "off"},
+		{"-setsocksfirewallproxystate", "Wi-Fi", "off"},
+		{"-setproxyautodiscovery", "Wi-Fi", "off"},
 		{"-setautoproxyurl", "Wi-Fi", "http://127.0.0.1:10809/pac"},
 		{"-setautoproxystate", "Wi-Fi", "on"},
 	}
@@ -68,7 +76,9 @@ func TestDarwinProxyClearUsesSecureWebFlags(t *testing.T) {
 	want := [][]string{
 		{"-setwebproxystate", "Wi-Fi", "off"},
 		{"-setsecurewebproxystate", "Wi-Fi", "off"},
+		{"-setsocksfirewallproxystate", "Wi-Fi", "off"},
 		{"-setautoproxystate", "Wi-Fi", "off"},
+		{"-setproxyautodiscovery", "Wi-Fi", "off"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("clear = %v, want %v", got, want)
@@ -79,6 +89,7 @@ func TestManualProxyMatchesRequiresPACOff(t *testing.T) {
 	ok := map[string]string{
 		"HTTPEnable": "1", "HTTPProxy": "127.0.0.1", "HTTPPort": "10808",
 		"HTTPSEnable": "1", "HTTPSProxy": "127.0.0.1", "HTTPSPort": "10808",
+		"SOCKSEnable": "1", "SOCKSProxy": "127.0.0.1", "SOCKSPort": "10808",
 		"ProxyAutoConfigEnable": "0",
 	}
 	if !manualProxyMatches(ok, "127.0.0.1", "10808") {
@@ -102,6 +113,7 @@ func TestPACProxyMatchesRequiresManualOff(t *testing.T) {
 		"ProxyAutoConfigURLString": "http://127.0.0.1:10809/pac?t=1",
 		"HTTPEnable":               "0",
 		"HTTPSEnable":              "0",
+		"SOCKSEnable":              "0",
 	}
 	if !pacProxyMatches(ok, "http://127.0.0.1:10809/pac") {
 		t.Fatal("PAC with manual proxies off should match")
@@ -110,6 +122,16 @@ func TestPACProxyMatchesRequiresManualOff(t *testing.T) {
 	httpOn["HTTPEnable"] = "1"
 	if pacProxyMatches(httpOn, "http://127.0.0.1:10809/pac") {
 		t.Fatal("leftover HTTP proxy should not count as PAC-only")
+	}
+}
+
+func TestParseScutilProxyKeepsIPv6Colons(t *testing.T) {
+	got := parseScutilProxy("  HTTPEnable : 1\n  HTTPProxy : 2001:db8::1\n  HTTPPort : 10808\n")
+	if got["HTTPProxy"] != "2001:db8::1" {
+		t.Fatalf("HTTPProxy = %q, want the IPv6 host", got["HTTPProxy"])
+	}
+	if got["HTTPPort"] != "10808" {
+		t.Fatalf("HTTPPort = %q", got["HTTPPort"])
 	}
 }
 

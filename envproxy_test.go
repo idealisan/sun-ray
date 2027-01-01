@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !nogui && !webui
 
 package main
 

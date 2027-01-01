@@ -1,3 +1,5 @@
+//go:build !nogui || webui
+
 package main
 
 // sharelink_test.go checks that exported share URLs can be read back by the

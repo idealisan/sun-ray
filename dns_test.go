@@ -9,6 +9,39 @@ import (
 	"github.com/xtls/xray-core/infra/conf/serial"
 )
 
+func TestSniffingOverridesPoisonedDestination(t *testing.T) {
+	c := defaultServerConfig()
+	c.Protocol = "freedom"
+	c.Address = "example.com"
+	g := defaultGlobalConfig()
+	data, err := c.buildJSON(&g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Inbounds []struct {
+			Protocol string         `json:"protocol"`
+			Sniffing map[string]any `json:"sniffing"`
+		} `json:"inbounds"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	var sniff map[string]any
+	for _, in := range cfg.Inbounds {
+		if in.Protocol == "mixed" {
+			sniff = in.Sniffing
+			break
+		}
+	}
+	if sniff == nil {
+		t.Fatal("mixed inbound has no sniffing")
+	}
+	if sniff["metadataOnly"] != false || sniff["routeOnly"] != false {
+		t.Fatalf("sniffing = %v, want payload sniffing that replaces the destination", sniff)
+	}
+}
+
 func TestRoutingPrivateAndLocalRules(t *testing.T) {
 	c := defaultServerConfig()
 	c.Protocol = "freedom"
