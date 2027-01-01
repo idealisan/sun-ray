@@ -18,7 +18,7 @@ func TestView(t *testing.T) {
 	a := &app{cfg: defaultAppConfig(), cursor: -1}
 	a.saver.remember(a.cfg) // keep the test from writing ~/sunray.json
 	tt := ui.NewTester(a.view, 880, 620)
-	for _, want := range []string{"Sun Ray", "全局", "服务器", "订阅", "日志", "入站（本机代理）", "监听端口", "已停止", "启动", "路由预设", "日志级别", "域名解析策略"} {
+	for _, want := range []string{"Sun Ray", "全局", "服务器", "订阅", "日志", "入站（本机代理）", "监听端口", "已停止", "启动", "路由预设", "日志级别", "DNS", "不设置 DNS"} {
 		if !tt.HasText(want) {
 			t.Errorf("view missing text %q; texts: %v", want, tt.Texts())
 		}
@@ -529,8 +529,8 @@ func TestGlobalTabTunDomainStrategyNote(t *testing.T) {
 	a.cfg.Global.TunEnabled = true
 	a.saver.remember(a.cfg)
 	tt := ui.NewTester(a.view, 880, 620)
-	if !tt.HasText("建议关闭「解析列表外的域名") {
-		t.Fatal("the TUN settings do not mention the recommended domain strategy")
+	if !tt.HasText("建议把 DNS 设为「不设置 DNS」") {
+		t.Fatal("the TUN settings do not mention the recommended DNS preset")
 	}
 }
 
@@ -709,52 +709,43 @@ func TestSortByResults(t *testing.T) {
 	}
 }
 
-// The domain strategy is a switch: on selects IPIfNonMatch, off AsIs. The
-// DNS block below it is disabled while the switch is off, since it only
-// serves the resolution that IPIfNonMatch does.
-func TestGlobalTabDomainStrategySwitch(t *testing.T) {
+// DNS preset "不设置 DNS" keeps AsIs; any other preset turns on
+// IPIfNonMatch so the core can resolve names the domain rules missed.
+func TestGlobalTabDNSPresetControlsStrategy(t *testing.T) {
 	a := &app{cfg: defaultAppConfig(), cursor: -1}
 	a.saver.remember(a.cfg)
-	tt := ui.NewTester(a.view, 880, 620)
-	if a.cfg.Global.DomainStrategy != dsAsIs {
-		t.Fatalf("default = %q, want asis", a.cfg.Global.DomainStrategy)
+	tt := ui.NewTester(a.view, 880, 900)
+	if a.cfg.Global.DNSPreset != dnsPresetOff || a.cfg.Global.DomainStrategy != dsAsIs {
+		t.Fatalf("default preset=%q strategy=%q", a.cfg.Global.DNSPreset, a.cfg.Global.DomainStrategy)
 	}
-	if !tt.HasText("解析列表外的域名，并根据 IP 进一步路由") {
-		t.Fatal("missing the domain strategy switch")
+	if tt.HasText("解析列表外的域名，并根据 IP 进一步路由") {
+		t.Fatal("the old domain strategy switch should be gone")
 	}
-
-	// Off: the DNS selector is disabled, so clicking it opens no options.
-	if err := tt.Click("系统默认"); err != nil {
+	if !tt.HasText("不设置 DNS") {
+		t.Fatal("missing the unused-DNS option")
+	}
+	if err := tt.Click("不设置 DNS"); err != nil {
 		t.Fatal(err)
 	}
-	if tt.HasText("阿里加密 DNS（DoH）") {
-		t.Fatal("DNS options opened while the switch was off")
+	if !tt.HasText("Cloudflare DNS（1.1.1.1 / 1.0.0.1）") {
+		t.Fatal("DNS options did not open")
 	}
-
-	if err := tt.Click("解析列表外的域名，并根据 IP 进一步路由"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.cfg.Global.DomainStrategy != dsIPIfNonMatch {
-		t.Fatalf("after checking = %q, want ipifnonmatch", a.cfg.Global.DomainStrategy)
-	}
-	// On: the same click now opens the DNS options.
-	if err := tt.Click("系统默认"); err != nil {
-		t.Fatal(err)
-	}
-	if !tt.HasText("阿里加密 DNS（DoH）") {
-		t.Fatal("DNS options did not open with the switch on")
-	}
-
-	// Close the popup before toggling the switch again, or it covers it.
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if err := tt.Click("解析列表外的域名，并根据 IP 进一步路由"); err != nil {
+	if err := tt.Click("Cloudflare DNS（1.1.1.1 / 1.0.0.1）"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.cfg.Global.DomainStrategy != dsAsIs {
-		t.Fatalf("after unchecking = %q, want asis", a.cfg.Global.DomainStrategy)
+	if a.cfg.Global.DNSPreset != dnsPresetCloudflare || a.cfg.Global.DomainStrategy != dsIPIfNonMatch {
+		t.Fatalf("after Cloudflare = preset %q strategy %q", a.cfg.Global.DNSPreset, a.cfg.Global.DomainStrategy)
+	}
+	if err := tt.Click("Cloudflare DNS（1.1.1.1 / 1.0.0.1）"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("不设置 DNS"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.cfg.Global.DNSPreset != dnsPresetOff || a.cfg.Global.DomainStrategy != dsAsIs {
+		t.Fatalf("after unused DNS = preset %q strategy %q", a.cfg.Global.DNSPreset, a.cfg.Global.DomainStrategy)
 	}
 }
 

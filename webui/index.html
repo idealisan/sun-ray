@@ -150,10 +150,10 @@
           </div>
           <div class="group">
             <h3>域名解析策略</h3>
-            <div class="field"><label>解析列表外的域名，并根据 IP 进一步路由</label><label class="chk"><input type="checkbox" data-g="resolveOther"></label></div>
             <div class="field"><label>DNS 服务器</label><select data-g="dnsPreset" id="g-dnsPreset"></select></div>
             <div class="field"><label>自定义 DNS</label><input type="text" data-g="dnsCustom" placeholder="223.5.5.5, https://dns.alidns.com/dns-query"></div>
-            <div class="small-note">这里的 DNS 只为分流判定服务；翻墙流量的域名始终由远端服务器解析。</div>
+            <div class="field"><label>同时修改系统 DNS</label><label class="chk"><input type="checkbox" data-g="systemDNS"></label><span class="tag">仅 GUI 生效</span></div>
+            <div class="small-note">「不设置 DNS」时不解析列表外的域名。其它选项会解析后再按 IP 分流。普通 DNS 可在 GUI 写入系统；DoH 不能轻易写入系统设置。翻墙流量的域名始终由远端服务器解析。</div>
           </div>
         </div>
       </div>
@@ -359,8 +359,7 @@ function renderGlobal(){
     const k=el.dataset.g;
     if (document.activeElement===el) return;      // don't fight the user typing
     if (el.type==="checkbox"){
-      if (k==="resolveOther") el.checked = g.domainStrategy==="ipifnonmatch";
-      else el.checked = !!g[k];
+      el.checked = !!g[k];
     } else if (k==="tunMtu") el.value = g.tunMtu||1500;
     else el.value = g[k]!=null? g[k] : "";
   });
@@ -369,7 +368,11 @@ async function globalChange(el){
   const k=el.dataset.g;
   await saveConfig(cfg=>{
     const g=cfg.global;
-    if (k==="resolveOther") g.domainStrategy = el.checked? "ipifnonmatch":"asis";
+    if (k==="dnsPreset"){
+      g.dnsPreset = el.value;
+      g.domainStrategy = (el.value && el.value!=="off") ? "ipifnonmatch" : "asis";
+      if (el.value==="off" || el.value==="ali-doh" || el.value==="cf-doh" || el.value==="system") g.systemDNS=false;
+    }
     else if (k==="tunMtu") g.tunMtu = parseFloat(el.value)||1500;
     else if (el.type==="checkbox") g[k]=el.checked;
     else g[k]=el.value;

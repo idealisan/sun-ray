@@ -97,6 +97,11 @@ type app struct {
 	tunMu          sync.Mutex            // protects tunHelper
 	tunHelper      *tunHelper            // the privileged TUN helper, when running
 
+	systemDNSOn       bool     // the app has written the system DNS
+	systemDNSKey      string   // the servers last written
+	systemDNSPrev     []string // the resolver found before that write
+	systemDNSHavePrev bool
+
 	// System proxy changes are queued so a stop's clear cannot land after
 	// the next start's apply. applyProxy is a test hook; nil uses the OS.
 	proxyApplyMu sync.Mutex
@@ -234,6 +239,7 @@ func (a *app) configFingerprint() string {
 	global.AutoStart = false  // whether the core starts with the app
 	global.EnvProxy = false   // proxy environment variables
 	global.SoftRender = false // software rasterizer, read once at startup
+	global.SystemDNS = false  // OS resolver, not a core setting
 
 	var server *serverConfig
 	if s := a.activeServer(); s != nil {
@@ -592,6 +598,7 @@ func (a *app) view(c *ui.Context) {
 	t := c.Theme()
 	running := a.core.Running()
 	a.syncProxyForTun(&a.cfg.Global)
+	a.syncSystemDNS(&a.cfg.Global)
 	a.watchConfig()
 	a.saver.maybeSave(a.cfg, false)
 	a.showConfigAlert(c)
@@ -747,7 +754,7 @@ func (a *app) globalTab(c *ui.Context) {
 					if a.tunFallback {
 						ui.Text(c, "TUN 未能启动（授权被取消或辅助进程失败），本次运行改用系统代理").TextColor(t.Danger)
 					} else {
-						ui.Text(c, "建议关闭「解析列表外的域名，并根据 IP 进一步路由」这个域名解析策略：本地 DNS 可能被污染，按解析结果分流会误判；DNS 干净的话可以打开。").TextColor(t.TextMuted)
+						ui.Text(c, "建议把 DNS 设为「不设置 DNS」：本地 DNS 可能被污染，按解析结果分流会误判。DNS 干净时再选具体服务器；普通 DNS 还可勾选「同时修改系统 DNS」。").TextColor(t.TextMuted)
 					}
 					ui.Field(c, "接口名", func() {
 						ui.TextInput(c, &g.TunName).Placeholder(tunNameHint())
@@ -804,31 +811,27 @@ func (a *app) globalTab(c *ui.Context) {
 				ui.Checkbox(c, &g.RouteCN, "绕过大陆（geosite:cn / geoip:cn 直连）")
 				ui.Checkbox(c, &g.RouteAds, "屏蔽广告（geosite:category-ads-all）")
 
-				ui.Text(c, "域名解析策略").Bold()
-				// Presented as a switch rather than xray's technical terms:
-				// on resolves domains the domain rules missed and routes by IP
-				// (IPIfNonMatch); off keeps their names as they are (AsIs).
-				resolveOther := g.DomainStrategy == dsIPIfNonMatch
-				ui.Checkbox(c, &resolveOther, "解析列表外的域名，并根据 IP 进一步路由")
-				// Leave an empty (older config) value alone: it already means
-				// AsIs, and rewriting it would restart the core for nothing.
-				switch {
-				case resolveOther && g.DomainStrategy != dsIPIfNonMatch:
-					g.DomainStrategy = dsIPIfNonMatch
-				case !resolveOther && g.DomainStrategy == dsIPIfNonMatch:
-					g.DomainStrategy = dsAsIs
+				ui.Text(c, "DNS").Bold()
+				renderChoiceLabels(c, "DNS 服务器", &g.DNSPreset, dnsPresetValues, dnsPresetLabels)
+				applyDNSPreset(g)
+				if g.DNSPreset == dnsPresetCustom {
+					ui.Field(c, "自定义 DNS（逗号或空格分隔，支持 IP 与 DoH URL）", func() {
+						ui.TextInput(c, &g.DNSCustom).Placeholder("223.5.5.5, https://dns.alidns.com/dns-query")
+					})
 				}
-
-				ui.Column(c).Gap(8).Disabled(!resolveOther).Children(func() {
-					ui.Text(c, "DNS").Bold()
-					renderChoiceLabels(c, "DNS 服务器", &g.DNSPreset, dnsPresetValues, dnsPresetLabels)
-					if g.DNSPreset == dnsPresetCustom {
-						ui.Field(c, "自定义 DNS（逗号或空格分隔，支持 IP 与 DoH URL）", func() {
-							ui.TextInput(c, &g.DNSCustom).Placeholder("223.5.5.5, https://dns.alidns.com/dns-query")
-						})
-					}
-					ui.Text(c, "这里的 DNS 只为分流判定服务：未命中域名规则的域名先解析出 IP，再查 geoip:cn 决定直连或走代理；翻墙流量的域名始终由远端服务器解析，不经过这里").TextColor(t.TextMuted)
+				canSysDNS := systemDNSApplicable(g)
+				ui.Column(c).Disabled(!canSysDNS).Children(func() {
+					ui.Checkbox(c, &g.SystemDNS, "同时修改系统 DNS")
 				})
+				if !canSysDNS {
+					g.SystemDNS = false
+				}
+				a.syncSystemDNS(g)
+				if g.DNSPreset == dnsPresetOff {
+					ui.Text(c, "不解析列表外的域名，也不改系统 DNS。国内站靠域名规则直连。").TextColor(t.TextMuted)
+				} else {
+					ui.Text(c, "这里的 DNS 只为分流判定服务：未命中域名规则的域名先解析出 IP，再查 geoip:cn 决定直连或走代理；翻墙流量的域名始终由远端服务器解析。普通 DNS 可勾选写入系统；DoH 不能轻易写入系统设置。").TextColor(t.TextMuted)
+				}
 				a.updateTrayTip()
 			})
 		})
@@ -2325,6 +2328,7 @@ func main() {
 		_ = a.core.Stop()
 		a.stopTunHelper()
 		a.restoreSystemProxy()
+		a.restoreSystemDNS()
 		if a.tray != nil {
 			a.tray.Destroy()
 			a.tray = nil

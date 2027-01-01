@@ -1,11 +1,13 @@
 package main
 
 import (
+	"net"
 	"strings"
 	"unicode"
 )
 
 const (
+	dnsPresetOff        = "off"
 	dnsPresetSystem     = "system"
 	dnsPresetAli        = "ali"
 	dnsPresetAliDoH     = "ali-doh"
@@ -15,11 +17,12 @@ const (
 )
 
 var dnsPresetValues = []string{
-	dnsPresetSystem, dnsPresetAli, dnsPresetAliDoH,
+	dnsPresetOff, dnsPresetSystem, dnsPresetAli, dnsPresetAliDoH,
 	dnsPresetCloudflare, dnsPresetCFDoH, dnsPresetCustom,
 }
 
 var dnsPresetLabels = []string{
+	"不设置 DNS",
 	"系统默认",
 	"阿里 DNS（223.5.5.5 / 223.6.6.6）",
 	"阿里加密 DNS（DoH）",
@@ -28,8 +31,49 @@ var dnsPresetLabels = []string{
 	"自定义",
 }
 
+// dnsEnabled reports whether routing should resolve names the domain
+// rules missed. "不设置 DNS" leaves those names as they are.
+func dnsEnabled(g *globalConfig) bool {
+	return g != nil && g.DNSPreset != "" && g.DNSPreset != dnsPresetOff
+}
+
+// applyDNSPreset writes the routing strategy that belongs to the chosen
+// DNS preset, so the dropped "解析列表外的域名" checkbox cannot drift.
+func applyDNSPreset(g *globalConfig) {
+	if g == nil {
+		return
+	}
+	if dnsEnabled(g) {
+		g.DomainStrategy = dsIPIfNonMatch
+		return
+	}
+	g.DNSPreset = dnsPresetOff
+	g.DomainStrategy = dsAsIs
+}
+
+// migrateDNSSettings maps older configs onto the DNS preset list. A
+// config that never turned on "解析列表外的域名" keeps DNS unused.
+func migrateDNSSettings(g *globalConfig) {
+	if g == nil {
+		return
+	}
+	if g.DNSPreset == dnsPresetOff {
+		g.DomainStrategy = dsAsIs
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(g.DomainStrategy), dsIPIfNonMatch) {
+		if g.DNSPreset == "" {
+			g.DNSPreset = dnsPresetSystem
+		}
+		g.DomainStrategy = dsIPIfNonMatch
+		return
+	}
+	g.DNSPreset = dnsPresetOff
+	g.DomainStrategy = dsAsIs
+}
+
 // dnsServersFor returns the upstream servers of the chosen preset. An empty
-// result means the system resolver is used as-is.
+// result means the system resolver is used as-is, or DNS is unused.
 func dnsServersFor(g *globalConfig) []string {
 	switch g.DNSPreset {
 	case dnsPresetAli:
@@ -45,6 +89,24 @@ func dnsServersFor(g *globalConfig) []string {
 	default:
 		return nil
 	}
+}
+
+// plainDNSServers returns the ordinary IP resolvers of the preset. DoH
+// URLs cannot be written into the system DNS settings.
+func plainDNSServers(g *globalConfig) []string {
+	var out []string
+	for _, addr := range dnsServersFor(g) {
+		if ip := net.ParseIP(addr); ip != nil {
+			out = append(out, ip.String())
+		}
+	}
+	return out
+}
+
+// systemDNSApplicable reports whether the preset can be copied onto the
+// system resolver: DNS must be in use, and at least one plain IP is needed.
+func systemDNSApplicable(g *globalConfig) bool {
+	return dnsEnabled(g) && len(plainDNSServers(g)) > 0
 }
 
 func splitDNSServers(raw string) []string {
@@ -67,6 +129,9 @@ func splitDNSServers(raw string) []string {
 // local names with skipFallback, so public queries only use the selected
 // upstream while .local/.lan/dotless names still resolve locally.
 func buildDNSConfig(g *globalConfig) map[string]any {
+	if !dnsEnabled(g) {
+		return nil
+	}
 	servers := dnsServersFor(g)
 	if len(servers) == 0 {
 		return nil

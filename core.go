@@ -42,8 +42,9 @@ type globalConfig struct {
 	// Routing domainStrategy, stored as one of the ds* keys below. Empty
 	// (older configs) means AsIs.
 	DomainStrategy string  `json:"domainStrategy"`
-	DNSPreset      string  `json:"dnsPreset"`  // system, ali, ali-doh, cf, cf-doh or custom
+	DNSPreset      string  `json:"dnsPreset"`  // off, system, ali, ali-doh, cf, cf-doh or custom
 	DNSCustom      string  `json:"dnsCustom"`  // comma/space separated servers for custom
+	SystemDNS      bool    `json:"systemDNS"`  // also write the plain DNS servers into the OS
 	TunEnabled     bool    `json:"tunEnabled"` // the TUN interface takes all the traffic
 	TunName        string  `json:"tunName"`    // the interface name, empty lets xray pick one
 	TunMTU         float64 `json:"tunMtu"`     // the interface MTU, default 1500
@@ -158,7 +159,7 @@ func xrayDomainStrategy(key string) string {
 func defaultGlobalConfig() globalConfig {
 	return globalConfig{
 		ListenPort: "10808", LogLevel: "info", RouteCN: true, SoftRender: true,
-		TouchBar: true, DNSPreset: dnsPresetSystem, TunMTU: defaultTunMTU,
+		TouchBar: true, DNSPreset: dnsPresetOff, TunMTU: defaultTunMTU,
 		DomainStrategy: dsAsIs,
 	}
 }

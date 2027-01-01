@@ -100,9 +100,7 @@ func parseConfig(data []byte, path string) (appConfig, error) {
 	if saved.Global.TunMTU <= 0 {
 		saved.Global.TunMTU = defaultTunMTU
 	}
-	if saved.Global.DNSPreset == "" {
-		saved.Global.DNSPreset = dnsPresetSystem
-	}
+	migrateDNSSettings(&saved.Global)
 	return saved, nil
 }
 

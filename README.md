@@ -39,7 +39,8 @@ sun-ray/
 ├── main.go       # GUI：mygo 原生 UI（窗口、表单、按钮、日志）
 ├── core.go       # xray-core 进程内封装：配置生成、启停、日志、流量
 ├── protocols.go  # 各协议的出站/传输层/安全层配置生成
-├── dns.go        # DNS 预设（系统 / 阿里 / Cloudflare / DoH / 自定义）
+├── dns.go        # DNS 预设（不设置 / 系统 / 阿里 / Cloudflare / DoH / 自定义）
+├── sysdns*.go    # 可选：把普通 DNS 写入系统解析器
 ├── sysproxy*.go  # 系统代理（手动 / PAC）各平台实现
 ├── speedtest.go  # 测速的客户端逻辑（延迟 + 下载）
 ├── gui_speedtest.go # 测速的临时内核调度与结果展示
@@ -253,8 +254,9 @@ git push origin v0.1.0
 - 系统代理一键设置：手动模式 / PAC 模式 / 不修改，退出或切换时自动清理
 - 代理环境变量：「设置代理环境变量」复选框仅 Windows 可用（写入当前用户的环境变量）；macOS 和 Linux 上该复选框禁用，因为系统无法替已打开的终端设置环境变量。任何平台都可点「复制环境变量命令」按钮，把能在当前终端里粘贴执行的命令复制到剪贴板——macOS / Linux 是 shell 的 `export`，Windows 是 PowerShell 的 `$env:`
 - 路由预设：绕过大陆（geosite:cn / geoip:cn 直连）、屏蔽广告（geosite:category-ads-all）
-- 域名解析策略：默认关闭，即不解析列表之外的域名（AsIs）——国内站靠域名规则直连，翻墙域名没有本地 DNS 开销、不受 DNS 污染影响。勾选「解析列表外的域名，并根据 IP 进一步路由」后切换为 IPIfNonMatch，分流判定更全面，但每个翻墙域名都要先做一次本地 DNS 查询
-- DNS 预设：系统默认 / 阿里 DNS / 阿里 DoH / Cloudflare / Cloudflare DoH / 自定义。这里的 DNS 只为分流判定服务，翻墙流量的域名始终由远端服务器解析；上面的开关关闭时这一栏会整体禁用，因为此时不生效
+- DNS 预设：不设置 DNS / 系统默认 / 阿里 DNS / 阿里 DoH / Cloudflare / Cloudflare DoH / 自定义。「不设置 DNS」即不解析列表之外的域名（AsIs），国内站靠域名规则直连，翻墙域名不受本地 DNS 污染影响。选其它项后切换为 IPIfNonMatch，分流判定更全面，但每个翻墙域名都要先做一次本地 DNS 查询
+- 「同时修改系统 DNS」：仅普通 IP 形式的 DNS 可写入系统解析器；DoH 无法轻易写入，该选项不可用。取消勾选、改成 DoH / 不设置、或退出软件时，恢复改之前的系统 DNS。此项仅 GUI 生效
+- PAC 只对 IP 字面量做内网判断，域名一律交给本机代理，避免 PAC 先走系统 DNS 被污染后误判直连
 
 ### 服务器列表与订阅
 

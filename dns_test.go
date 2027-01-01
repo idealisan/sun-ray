@@ -56,6 +56,7 @@ func TestDNSPresets(t *testing.T) {
 		custom string
 		want   []string
 	}{
+		{dnsPresetOff, "", nil},
 		{dnsPresetSystem, "", nil},
 		{dnsPresetAli, "", []string{"223.5.5.5", "223.6.6.6"}},
 		{dnsPresetAliDoH, "", []string{"https://dns.alidns.com/dns-query"}},
@@ -80,6 +81,15 @@ func TestBuildJSONDNS(t *testing.T) {
 
 	g := defaultGlobalConfig()
 	data, err := c.buildJSON(&g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"dns"`) {
+		t.Error("unused DNS should not add a dns section")
+	}
+
+	g.DNSPreset = dnsPresetSystem
+	data, err = c.buildJSON(&g)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +121,40 @@ func TestBuildJSONDNS(t *testing.T) {
 	}
 	if cfg.DNS.Servers[1].Address != "https://dns.alidns.com/dns-query" {
 		t.Errorf("upstream = %q", cfg.DNS.Servers[1].Address)
+	}
+}
+
+func TestMigrateDNSSettings(t *testing.T) {
+	oldAsIs := globalConfig{DNSPreset: dnsPresetCFDoH, DomainStrategy: dsAsIs}
+	migrateDNSSettings(&oldAsIs)
+	if oldAsIs.DNSPreset != dnsPresetOff || oldAsIs.DomainStrategy != dsAsIs {
+		t.Fatalf("old AsIs config = %+v", oldAsIs)
+	}
+	oldOn := globalConfig{DNSPreset: dnsPresetCloudflare, DomainStrategy: dsIPIfNonMatch}
+	migrateDNSSettings(&oldOn)
+	if oldOn.DNSPreset != dnsPresetCloudflare || oldOn.DomainStrategy != dsIPIfNonMatch {
+		t.Fatalf("old IPIfNonMatch config = %+v", oldOn)
+	}
+}
+
+func TestSystemDNSApplicable(t *testing.T) {
+	g := defaultGlobalConfig()
+	if systemDNSApplicable(&g) {
+		t.Fatal("unused DNS cannot change the system resolver")
+	}
+	g.DNSPreset = dnsPresetCloudflare
+	if !systemDNSApplicable(&g) {
+		t.Fatal("plain Cloudflare DNS should be writable")
+	}
+	g.DNSPreset = dnsPresetCFDoH
+	if systemDNSApplicable(&g) {
+		t.Fatal("DoH cannot be written as system DNS")
+	}
+	g.DNSPreset = dnsPresetCustom
+	g.DNSCustom = "9.9.9.9, https://dns.quad9.net/dns-query"
+	got := plainDNSServers(&g)
+	if len(got) != 1 || got[0] != "9.9.9.9" {
+		t.Fatalf("plain servers = %v", got)
 	}
 }
 

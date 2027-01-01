@@ -15,6 +15,7 @@ func TestPACTemplate(t *testing.T) {
 		`isInNet(host, "172.16.0.0", "255.240.0.0")`,
 		`isInNet(host, "192.168.0.0", "255.255.0.0")`,
 		`isInNet(host, "198.18.0.0", "255.254.0.0")`,
+		`isIPLiteral(host)`,
 	} {
 		if !strings.Contains(pac, want) {
 			t.Errorf("PAC file missing %q; got %s", want, pac)
@@ -22,6 +23,9 @@ func TestPACTemplate(t *testing.T) {
 	}
 	if strings.Contains(pac, "%s") {
 		t.Error("PAC file still has a placeholder")
+	}
+	if !strings.Contains(pac, "if (isIPLiteral(host) && (") {
+		t.Error("PAC must not resolve host names with isInNet")
 	}
 }
 

@@ -273,9 +273,8 @@ func (c *webController) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if cfg.Global.TunMTU <= 0 {
 		cfg.Global.TunMTU = defaultTunMTU
 	}
-	if cfg.Global.DNSPreset == "" {
-		cfg.Global.DNSPreset = dnsPresetSystem
-	}
+	migrateDNSSettings(&cfg.Global)
+	applyDNSPreset(&cfg.Global)
 	for _, p := range cfg.Global.Policies {
 		if _, err := normalizePolicy(p); err != nil {
 			writeOK(w, fmt.Errorf("策略校验失败: %v", err), nil)
